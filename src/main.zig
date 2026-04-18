@@ -47,8 +47,10 @@ pub const commands = [_]Command{
 };
 
 fn helpHandler(_: std.mem.Allocator, _: []const []const u8) !void {
-    const stdout = std.io.getStdOut().writer();
-    try stdout.print(
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var stdout_buffer: [0]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
+    try stdout.interface.print(
         \\ziglets <command>
         \\
         \\Available commands:
@@ -56,34 +58,31 @@ fn helpHandler(_: std.mem.Allocator, _: []const []const u8) !void {
     , .{});
     for (commands) |cmd| {
         // Print the command name, padded to 10 chars, and its description
-        try stdout.print("  {s: <12} {s}\n", .{ cmd.name, cmd.description });
+        try stdout.interface.print("  {s: <12} {s}\n", .{ cmd.name, cmd.description });
     }
-    try stdout.print("\n", .{});
+    try stdout.interface.print("\n", .{});
 }
 
-pub fn main() !void {
+pub fn main(init: std.process.Init.Minimal) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
 
-    var args_iter = try std.process.argsWithAllocator(arena.allocator());
-    var args = std.ArrayList([]const u8).init(arena.allocator());
-
-    while (true) {
-        const arg = args_iter.next();
-        if (arg == null) break;
-        try args.append(arg.?);
+    const raw_args = try std.process.Args.toSlice(init.args, arena.allocator());
+    const args = try arena.allocator().alloc([]const u8, raw_args.len);
+    for (raw_args, 0..) |arg, i| {
+        args[i] = arg;
     }
 
-    if (args.items.len < 2) {
+    if (args.len < 2) {
         std.debug.print("Usage: ziglets <command>\n", .{});
         std.debug.print("Try 'ziglets help' for more information.\n", .{});
         return error.InvalidArguments;
     }
 
-    const command = args.items[1];
+    const command = args[1];
     for (commands) |cmd| {
         if (std.mem.eql(u8, command, cmd.name)) {
-            try cmd.handler(arena.allocator(), args.items[2..]);
+            try cmd.handler(arena.allocator(), args[2..]);
             return;
         }
     }

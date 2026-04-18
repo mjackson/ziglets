@@ -20,7 +20,9 @@ const SYMBOL_CHARS = "!@#$%^&*()-_=+[]{}|;:,.<>?/";
 /// Main entry point for the password generator tool
 /// Takes an allocator for memory management and command-line arguments
 pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
-    const stdout = std.io.getStdOut().writer();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var stdout_buffer: [0]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
     // Default settings for the password
     var password_length: usize = 12; // Default length
     var use_lowercase = false; // Include lowercase letters?
@@ -46,7 +48,7 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
                 // Check if there's another argument after this one to parse as the length
                 if (i + 1 < args.len) {
                     i += 1; // Move to the next argument
-                    password_length = try parseLength(args[i], stdout);
+                    password_length = try parseLength(args[i], &stdout.interface);
                 }
             }
             // Parse character set flags (can be combined, e.g., -aA1&)
@@ -73,21 +75,21 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
 
     // Display help message if requested or if no character set was selected
     if (show_help or (!use_lowercase and !use_uppercase and !use_numbers and !use_symbols)) {
-        printHelp(stdout);
+        printHelp(&stdout.interface);
         return;
     }
 
     // Generate and display the password
-    const password = try generatePassword(allocator, stdout, password_length, use_lowercase, use_uppercase, use_numbers, use_symbols);
+    const password = try generatePassword(allocator, &stdout.interface, password_length, use_lowercase, use_uppercase, use_numbers, use_symbols);
     defer allocator.free(password);
 
     // Output the generated password
-    try stdout.print("Generated password: {s}\n", .{password});
+    try stdout.interface.print("Generated password: {s}\n", .{password});
 }
 
 /// Parse a string into an unsigned integer for the password length
 /// Handles errors and enforces minimum and maximum length constraints
-fn parseLength(length_str: []const u8, writer: anytype) !usize {
+fn parseLength(length_str: []const u8, writer: *std.Io.Writer) !usize {
     // Parse the string to an integer
     const length = std.fmt.parseInt(usize, length_str, 10) catch {
         try writer.print("Error: Invalid length value '{s}'. Using default length of 12.\n", .{length_str});
@@ -109,7 +111,7 @@ fn parseLength(length_str: []const u8, writer: anytype) !usize {
 }
 
 /// Print help information showing how to use the password generator
-fn printHelp(writer: anytype) void {
+fn printHelp(writer: *std.Io.Writer) void {
     writer.print(
         \\Password Generator Usage:
         \\  ziglets pgen [options]
@@ -134,36 +136,42 @@ fn printHelp(writer: anytype) void {
 
 /// Generate a random password based on the specified criteria
 /// This is the core function that builds and returns the password
-fn generatePassword(allocator: std.mem.Allocator, writer: anytype, length: usize, use_lowercase: bool, use_uppercase: bool, use_numbers: bool, use_symbols: bool) ![]const u8 {
+fn generatePassword(allocator: std.mem.Allocator, writer: *std.Io.Writer, length: usize, use_lowercase: bool, use_uppercase: bool, use_numbers: bool, use_symbols: bool) ![]const u8 {
     // Create a character pool based on the selected options
-    var char_pool = std.ArrayList(u8).init(allocator);
-    defer char_pool.deinit();
+    var char_pool = std.ArrayList(u8).empty;
+    defer char_pool.deinit(allocator);
 
     // Add the selected character sets to our pool
     if (use_lowercase) {
-        try addCharsToPool(&char_pool, LOWERCASE_CHARS);
+        try addCharsToPool(allocator, &char_pool, LOWERCASE_CHARS);
     }
     if (use_uppercase) {
-        try addCharsToPool(&char_pool, UPPERCASE_CHARS);
+        try addCharsToPool(allocator, &char_pool, UPPERCASE_CHARS);
     }
     if (use_numbers) {
-        try addCharsToPool(&char_pool, NUMBER_CHARS);
+        try addCharsToPool(allocator, &char_pool, NUMBER_CHARS);
     }
     if (use_symbols) {
-        try addCharsToPool(&char_pool, SYMBOL_CHARS);
+        try addCharsToPool(allocator, &char_pool, SYMBOL_CHARS);
     }
 
     // Ensure we have at least some characters in the pool
     if (char_pool.items.len == 0) {
         try writer.print("Warning: No character sets selected. Using lowercase as default.\n", .{});
-        try addCharsToPool(&char_pool, LOWERCASE_CHARS);
+        try addCharsToPool(allocator, &char_pool, LOWERCASE_CHARS);
     } // Allocate space for the password
     const password = try allocator.alloc(u8, length);
+
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var seed: u64 = undefined;
+    io.random(std.mem.asBytes(&seed));
+    var prng = std.Random.DefaultPrng.init(seed);
+    const random = prng.random();
 
     // Generate a random password using the crypto module's secure random generator
     for (0..length) |i| {
         // Get a random index within the range of the character pool
-        const random_index = std.crypto.random.uintLessThan(usize, char_pool.items.len);
+        const random_index = random.uintLessThan(usize, char_pool.items.len);
         // Use that random index to select a character from our pool
         password[i] = char_pool.items[random_index];
     }
@@ -172,8 +180,8 @@ fn generatePassword(allocator: std.mem.Allocator, writer: anytype, length: usize
 }
 
 /// Helper function to add a set of characters to the character pool
-fn addCharsToPool(pool: *std.ArrayList(u8), chars: []const u8) !void {
+fn addCharsToPool(allocator: std.mem.Allocator, pool: *std.ArrayList(u8), chars: []const u8) !void {
     for (chars) |char| {
-        try pool.append(char);
+        try pool.append(allocator, char);
     }
 }

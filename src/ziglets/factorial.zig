@@ -9,17 +9,19 @@ const DEFAULT_THREAD_COUNT = 2;
 /// For n > 34, uses big integer arithmetic to handle arbitrarily large results.
 /// Usage: ziglets factorial <number> [num_threads]
 pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
-    const stdout = std.io.getStdOut().writer();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var stdout_buffer: [0]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
 
     // Validate command line arguments
     if (args.len == 0) {
-        try stdout.print("Usage: ziglets factorial <number> [num_threads]\n", .{});
+        try stdout.interface.print("Usage: ziglets factorial <number> [num_threads]\n", .{});
         return;
     }
 
     // Parse the input number
     const n = std.fmt.parseInt(u32, args[0], 10) catch {
-        try stdout.print("Invalid number: {s}\n", .{args[0]});
+        try stdout.interface.print("Invalid number: {s}\n", .{args[0]});
         return;
     };
 
@@ -31,7 +33,7 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
 
     // Validate thread count
     if (num_threads < 1) {
-        try stdout.print("Number of threads must be at least 1.\n", .{});
+        try stdout.interface.print("Number of threads must be at least 1.\n", .{});
         return;
     }
 
@@ -48,12 +50,14 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
 
 /// Calculates factorial using u128 arithmetic with multithreading for n <= 34
 fn calculateU128Factorial(allocator: std.mem.Allocator, n: u32, num_threads: u32) !void {
-    const stdout = std.io.getStdOut().writer();
-    try stdout.print("Calculating {d}! using {d} thread(s) with u128 arithmetic...\n", .{ n, num_threads });
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var stdout_buffer: [0]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
+    try stdout.interface.print("Calculating {d}! using {d} thread(s) with u128 arithmetic...\n", .{ n, num_threads });
 
     // Handle special case: 0! = 1
     if (n == 0) {
-        try stdout.print("Result: 1\n", .{});
+        try stdout.interface.print("Result: 1\n", .{});
         return;
     }
 
@@ -84,7 +88,7 @@ fn calculateU128Factorial(allocator: std.mem.Allocator, n: u32, num_threads: u32
         final_result *= partial_result;
     }
 
-    try stdout.print("Result: {d}\n", .{final_result});
+    try stdout.interface.print("Result: {d}\n", .{final_result});
 }
 
 /// Represents a range of numbers for computation
@@ -153,8 +157,10 @@ fn computePartialProduct(start: u32, end: u32, result: *u128) void {
 /// Calculates factorial using big integer arithmetic for numbers > 34
 /// Uses sequential computation for simplicity and memory efficiency
 fn calculateBigFactorial(allocator: std.mem.Allocator, n: u32, num_threads: u32) !void {
-    const stdout = std.io.getStdOut().writer();
-    try stdout.print("Calculating {d}! using big integer arithmetic...\n", .{n});
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var stdout_buffer: [0]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
+    try stdout.interface.print("Calculating {d}! using big integer arithmetic...\n", .{n});
 
     // Note: Threading with big integers is complex due to memory management
     // For now, we use sequential computation which is still very efficient
@@ -171,7 +177,7 @@ fn calculateBigFactorial(allocator: std.mem.Allocator, n: u32, num_threads: u32)
     if (n == 0) {
         const result_str = try result.toString(allocator, 10, .lower);
         defer allocator.free(result_str);
-        try stdout.print("Result: {s}\n", .{result_str});
+        try stdout.interface.print("Result: {s}\n", .{result_str});
         return;
     }
 
@@ -192,5 +198,5 @@ fn calculateBigFactorial(allocator: std.mem.Allocator, n: u32, num_threads: u32)
     const result_str = try result.toString(allocator, 10, .lower);
     defer allocator.free(result_str);
 
-    try stdout.print("Result: {s}\n", .{result_str});
+    try stdout.interface.print("Result: {s}\n", .{result_str});
 }

@@ -8,19 +8,21 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
     _ = allocator; // allocator not used in this implementation
     _ = args; // args not used in this implementation
 
-    const stdout = std.io.getStdOut().writer();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var stdout_buffer: [0]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
 
     // Print initial message
-    try stdout.print("Terminal Clock - Press Ctrl+C to exit\n\n", .{});
+    try stdout.interface.print("Terminal Clock - Press Ctrl+C to exit\n\n", .{});
 
     // Simple implementation that works on all platforms
     while (true) {
         // Clear the current line and move cursor to beginning
-        try stdout.print("\r", .{});
+        try stdout.interface.print("\r", .{});
 
         // Get current time
-        const timestamp = std.time.timestamp();
-        const epoch_seconds = @as(u64, @intCast(timestamp));
+        const timestamp = std.Io.Clock.real.now(io);
+        const epoch_seconds = @as(u64, @intCast(timestamp.toSeconds()));
 
         // Convert to broken down time (UTC)
         const epoch_day = epoch_seconds / std.time.s_per_day;
@@ -36,10 +38,13 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8) !void {
         const month_day = calculateMonthDay(day_of_year, isLeapYear(year));
 
         // Display formatted time and date with emojis
-        try stdout.print("{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} UTC", .{ year, month_day.month, month_day.day, hours, minutes, seconds });
+        try stdout.interface.print("{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} UTC", .{ year, month_day.month, month_day.day, hours, minutes, seconds });
 
         // Sleep for 1 second
-        std.time.sleep(1 * std.time.ns_per_s);
+        try std.Io.Clock.Duration.sleep(.{
+            .clock = .boot,
+            .raw = .fromSeconds(1),
+        }, io);
     }
 }
 

@@ -10,7 +10,7 @@ const State = struct {
 };
 
 // Print the calculator display
-fn printDisplay(state: *State, writer: anytype) !void {
+fn printDisplay(state: *State, writer: *std.Io.Writer) !void {
     if (state.entering_operand) {
         try writer.print("\r{d:.8}        ", .{state.operand});
     } else {
@@ -67,16 +67,6 @@ const RawMode = if (builtin.os.tag == .windows) struct {
     const posix = std.posix;
 
     // Definizione manuale dei flag POSIX se non presenti in std.posix
-    const ICANON: u32 = 0x0002; // 0b0000000000000010
-    const ECHO: u32 = 0x0008; // 0b0000000000001000
-    const ISIG: u32 = 0x0001; // 0b0000000000000001
-    const IEXTEN: u32 = 0x8000; // 0b1000000000000000
-    const IXON: u32 = 0x0400; // 0b0000010000000000
-    const ICRNL: u32 = 0x0100; // 0b0000000100000000
-    const BRKINT: u32 = 0x0002; // 0b0000000000000010
-    const INPCK: u32 = 0x0010; // 0b0000000001000000
-    const ISTRIP: u32 = 0x0020; // 0b0000000010000000
-    const OPOST: u32 = 0x0001; // 0b0000000000000001
     const VMIN: u32 = 6; // 0b0000000000010110
     const VTIME: u32 = 5; // 0b0000000000010101
 
@@ -88,9 +78,16 @@ const RawMode = if (builtin.os.tag == .windows) struct {
         var raw = original_termios;
 
         // Disabilita echo, modalità canonica e segnali
-        raw.lflag = @bitCast(@as(u32, @bitCast(raw.lflag)) & ~@as(u32, ICANON | ECHO | ISIG | IEXTEN));
-        raw.iflag = @bitCast(@as(u32, @bitCast(raw.iflag)) & ~@as(u32, IXON | ICRNL | BRKINT | INPCK | ISTRIP));
-        raw.oflag = @bitCast(@as(u32, @bitCast(raw.oflag)) & ~@as(u32, OPOST));
+        raw.lflag.ICANON = false;
+        raw.lflag.ECHO = false;
+        raw.lflag.ISIG = false;
+        raw.lflag.IEXTEN = false;
+        raw.iflag.IXON = false;
+        raw.iflag.ICRNL = false;
+        raw.iflag.BRKINT = false;
+        raw.iflag.INPCK = false;
+        raw.iflag.ISTRIP = false;
+        raw.oflag.OPOST = false;
         raw.cc[VMIN] = 1;
         raw.cc[VTIME] = 0;
 
@@ -103,9 +100,12 @@ const RawMode = if (builtin.os.tag == .windows) struct {
 };
 
 pub fn run(_: std.mem.Allocator, _: []const []const u8) !void {
+    const io = std.Io.Threaded.global_single_threaded.io();
     var state = State{};
-    var stdin = std.io.getStdIn().reader();
-    var stdout = std.io.getStdOut().writer();
+    var stdin_buffer: [128]u8 = undefined;
+    var stdout_buffer: [0]u8 = undefined;
+    var stdin = std.Io.File.stdin().reader(io, &stdin_buffer);
+    var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
 
     // Abilita la modalità raw per l'input istantaneo
     try RawMode.enable();
@@ -113,25 +113,21 @@ pub fn run(_: std.mem.Allocator, _: []const []const u8) !void {
         RawMode.disable() catch {};
     }
 
-    try stdout.print("Calculator (press Q to exit)\n", .{});
-    try printDisplay(&state, stdout);
+    try stdout.interface.print("Calculator (press Q to exit)\n", .{});
+    try printDisplay(&state, &stdout.interface);
 
     while (true) {
-        var buf: [1]u8 = undefined;
-
         // Leggiamo un singolo carattere (ora senza bisogno di premere Enter)
-        const bytes_read = stdin.read(&buf) catch |err| {
-            try stdout.print("\nError durante la lettura: {s}\n", .{@errorName(err)});
-            return err;
+        const c = stdin.interface.takeByte() catch |err| switch (err) {
+            error.EndOfStream => return,
+            error.ReadFailed => {
+                try stdout.interface.print("\nError durante la lettura: {s}\n", .{@errorName(stdin.err.?)});
+                return stdin.err.?;
+            },
         };
 
-        // Se non abbiamo letto nulla, continuiamo
-        if (bytes_read == 0) continue;
-
-        const c = buf[0];
-
         if (c == 'q' or c == 'Q') { // Q key
-            try stdout.print("\nBye!\n", .{});
+            try stdout.interface.print("\nBye!\n", .{});
             return;
         }
 
@@ -156,7 +152,7 @@ pub fn run(_: std.mem.Allocator, _: []const []const u8) !void {
                 else => digit = 0, // Should not happen due to the check above
             }
             state.operand = state.operand * 10 + digit;
-            try printDisplay(&state, stdout);
+            try printDisplay(&state, &stdout.interface);
         } else if (c == '.' or c == ',') {
             // Decimal point not implemented for simplicity
         } else if (c == '+' or c == '-' or c == '*' or c == '/') {
@@ -170,23 +166,23 @@ pub fn run(_: std.mem.Allocator, _: []const []const u8) !void {
                 state.operand = 0;
             }
             state.op = c;
-            try printDisplay(&state, stdout);
+            try printDisplay(&state, &stdout.interface);
         } else if (c == '=' or c == '\r' or c == '\n') {
             if (state.op != null and state.entering_operand) {
                 applyOp(&state);
                 state.op = null;
                 state.entering_operand = false;
                 state.operand = 0;
-                try printDisplay(&state, stdout);
+                try printDisplay(&state, &stdout.interface);
             }
         } else if (c == 8 or c == 127) { // Backspace
             if (state.entering_operand) {
                 state.operand = @floor(state.operand / 10);
-                try printDisplay(&state, stdout);
+                try printDisplay(&state, &stdout.interface);
             }
         } else if (c == 'c' or c == 'C') { // Clear
             state = State{};
-            try printDisplay(&state, stdout);
+            try printDisplay(&state, &stdout.interface);
         }
     }
 }
