@@ -64,7 +64,8 @@ fn calculateU128Factorial(allocator: std.mem.Allocator, n: u32, num_threads: u32
     defer allocator.free(results);
 
     // Distribute work across threads
-    const work_distribution = calculateWorkDistribution(n, num_threads);
+    const work_distribution = try calculateWorkDistribution(allocator, n, num_threads);
+    defer work_distribution.deinit(allocator);
 
     // Spawn threads to compute partial products
     for (0..num_threads) |i| {
@@ -104,10 +105,8 @@ const WorkDistribution = struct {
 };
 
 /// Calculates how to distribute work across threads efficiently
-fn calculateWorkDistribution(n: u32, num_threads: u32) WorkDistribution {
-    // This is a simplified version - in practice you'd want to allocate this properly
-    // For now, we'll use a static array approach for clarity
-    var ranges: [8]ComputationRange = undefined; // Assume max 8 threads for simplicity
+fn calculateWorkDistribution(allocator: std.mem.Allocator, n: u32, num_threads: u32) !WorkDistribution {
+    const ranges = try allocator.alloc(ComputationRange, num_threads);
 
     const chunk_size = n / num_threads;
     const remainder = n % num_threads;
@@ -132,7 +131,7 @@ fn calculateWorkDistribution(n: u32, num_threads: u32) WorkDistribution {
         current = end + 1;
     }
 
-    return WorkDistribution{ .ranges = ranges[0..num_threads] };
+    return WorkDistribution{ .ranges = ranges };
 }
 
 /// Thread worker function: computes the product of numbers in range [start, end]
