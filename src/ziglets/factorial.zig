@@ -53,7 +53,6 @@ fn calculateU128Factorial(allocator: std.mem.Allocator, n: u32, num_threads: u32
     const io = std.Io.Threaded.global_single_threaded.io();
     var stdout_buffer: [0]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(io, &stdout_buffer);
-    try stdout.interface.print("Calculating {d}! using {d} thread(s) with u128 arithmetic...\n", .{ n, num_threads });
 
     // Handle special case: 0! = 1
     if (n == 0) {
@@ -61,18 +60,21 @@ fn calculateU128Factorial(allocator: std.mem.Allocator, n: u32, num_threads: u32
         return;
     }
 
+    const effective_num_threads: u32 = if (num_threads == 0) 1 else @min(num_threads, n);
+    try stdout.interface.print("Calculating {d}! using {d} thread(s) with u128 arithmetic...\n", .{ n, effective_num_threads });
+
     // Allocate memory for thread handles and partial results
-    var handles = try allocator.alloc(std.Thread, num_threads);
-    var results = try allocator.alloc(u128, num_threads);
+    var handles = try allocator.alloc(std.Thread, effective_num_threads);
+    var results = try allocator.alloc(u128, effective_num_threads);
     defer allocator.free(handles);
     defer allocator.free(results);
 
     // Distribute work across threads
-    const work_distribution = try calculateWorkDistribution(allocator, n, num_threads);
+    const work_distribution = try calculateWorkDistribution(allocator, n, effective_num_threads);
     defer work_distribution.deinit(allocator);
 
     // Spawn threads to compute partial products
-    for (0..num_threads) |i| {
+    for (0..effective_num_threads) |i| {
         const range = work_distribution.ranges[i];
         handles[i] = try std.Thread.spawn(std.Thread.SpawnConfig{}, computePartialProduct, .{ range.start, range.end, &results[i] });
     }
@@ -110,17 +112,18 @@ const WorkDistribution = struct {
 
 /// Calculates how to distribute work across threads efficiently
 fn calculateWorkDistribution(allocator: std.mem.Allocator, n: u32, num_threads: u32) !WorkDistribution {
-    const ranges = try allocator.alloc(ComputationRange, num_threads);
+    const effective_num_threads: u32 = if (num_threads == 0) 1 else @min(num_threads, n);
+    const ranges = try allocator.alloc(ComputationRange, effective_num_threads);
 
-    const chunk_size = n / num_threads;
-    const remainder = n % num_threads;
+    const chunk_size = n / effective_num_threads;
+    const remainder = n % effective_num_threads;
     var current: u32 = 1;
 
-    for (0..num_threads) |i| {
+    for (0..effective_num_threads) |i| {
         const start = current;
         var end: u32 = undefined;
 
-        if (i == num_threads - 1) {
+        if (i == effective_num_threads - 1) {
             // Last thread takes all remaining numbers
             end = n;
         } else {
